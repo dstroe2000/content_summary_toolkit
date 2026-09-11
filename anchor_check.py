@@ -230,8 +230,11 @@ if __name__ == "__main__":
     bad = False
     for p in args:
         out = check(p)
-        if all(l.startswith("OK") for l in out):
-            continue          # quiet on clean notes; the vault is 21k files
+        # quiet on clean notes; the vault is 21k files. But a note with ZERO
+        # heading anchors also reports OK, and silence there reads as "validated"
+        # when nothing was checked. Always speak up for that one.
+        if all(l.startswith("OK") for l in out) and " 0 anchors," not in out[0]:
+            continue
         print(f"\n=== {pathlib.Path(p).name}")
         for line in out:
             print("  " + line)

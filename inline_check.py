@@ -387,6 +387,10 @@ def main():
     if not args or args[0] == "--selftest":
         return selftest()
     mode, paths = args[0], args[1:]
+    stray = [a for a in paths if a.startswith("--")]
+    if stray:
+        sys.exit(f"inline_check takes ONE mode per run; {stray[0]} was read as a "
+                 f"file path. Run {mode} and {stray[0]} as separate invocations.")
     if len(paths) == 1 and paths[0].startswith("@"):   # @file = newline path list
         paths = pathlib.Path(paths[0][1:]).read_text().split("\n")
         paths = [p for p in paths if p.strip()]
