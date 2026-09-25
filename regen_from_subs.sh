@@ -19,17 +19,17 @@ get_srt(){  # get_srt <url> <dest_srt>
   env -u NODE_OPTIONS yt-dlp --cookies-from-browser chrome \
     --write-sub --write-auto-sub --sub-lang en --convert-subs srt \
     --skip-download -o "$tmp/s.%(ext)s" "$url" >>"$LOG" 2>&1
-  f="$(ls "$tmp"/*.srt 2>/dev/null | head -1)"
-  if [ -n "$f" ]; then mv "$f" "$dest"; rm -rf "$tmp"; return 0; fi
+  f="$(find "$tmp" -maxdepth 1 -type f -name "*.srt" | head -1)"  # find, not ls: an empty glob under nullglob made ls list $PWD
+  if [ -n "$f" ]; then mv -n "$f" "$dest"; rm -rf "$tmp"; return 0; fi
   log "  no subs -> whisper fallback"
   env -u NODE_OPTIONS yt-dlp --cookies-from-browser chrome -x --audio-format mp3 \
     -o "$tmp/a.%(ext)s" "$url" >>"$LOG" 2>&1
-  a="$(ls "$tmp"/a.* 2>/dev/null | head -1)"
+  a="$(find "$tmp" -maxdepth 1 -type f -name "a.*" | head -1)"
   [ -z "$a" ] && { rm -rf "$tmp"; return 1; }
   mlx_whisper "$a" --language en --model mlx-community/whisper-small-mlx \
     --output-format srt --output-dir "$tmp" >>"$LOG" 2>&1
-  f="$(ls "$tmp"/*.srt 2>/dev/null | head -1)"
-  if [ -n "$f" ]; then mv "$f" "$dest"; rm -rf "$tmp"; return 0; fi
+  f="$(find "$tmp" -maxdepth 1 -type f -name "*.srt" | head -1)"  # find, not ls: an empty glob under nullglob made ls list $PWD
+  if [ -n "$f" ]; then mv -n "$f" "$dest"; rm -rf "$tmp"; return 0; fi
   rm -rf "$tmp"; return 1
 }
 
