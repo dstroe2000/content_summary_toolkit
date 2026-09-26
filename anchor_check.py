@@ -10,7 +10,7 @@ DRIFT is triage, not a verdict: a topic restated in a recap can outscore its
 first mention. Flags are for a human or an agent to adjudicate against the srt.
 
 Usage:
-    anchor_check.py <note.md> [<note.md> ...]
+    anchor_check.py [-v] <note.md> [<note.md> ...]   (-v: print clean notes' OK line too)
     anchor_check.py --selftest
 
 Subtitles are found by the note's YouTube video id when a <videoid>.txt exists in
@@ -225,6 +225,11 @@ if __name__ == "__main__":
     if args == ["--selftest"]:
         selftest()
         sys.exit(0)
+    # -v: also print clean notes' "OK N anchors" line. Per-note validation (an
+    # enrichment agent checking its one note) needs the count; without -v every
+    # agent fell back to importing check() just to see it.
+    verbose = "-v" in args
+    args = [a for a in args if a != "-v"]
     if not args:
         sys.exit(__doc__)
     bad = False
@@ -233,7 +238,7 @@ if __name__ == "__main__":
         # quiet on clean notes; the vault is 21k files. But a note with ZERO
         # heading anchors also reports OK, and silence there reads as "validated"
         # when nothing was checked. Always speak up for that one.
-        if all(l.startswith("OK") for l in out) and " 0 anchors," not in out[0]:
+        if not verbose and all(l.startswith("OK") for l in out) and " 0 anchors," not in out[0]:
             continue
         print(f"\n=== {pathlib.Path(p).name}")
         for line in out:
