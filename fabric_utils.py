@@ -110,24 +110,52 @@ def page_title(url, timeout=20):
 # Override with env var YTDLP_COOKIES_BROWSER (e.g. firefox, brave, edge, safari)
 # or set it to an empty string to disable.
 YTDLP_COOKIES_BROWSER = os.environ.get("YTDLP_COOKIES_BROWSER", "chrome")
+# Netscape cookies.txt exported from a terminal that CAN read the browser profile
+# (a sandboxed process can't, and yt-dlp words that as "could not find chrome
+# cookies database"):
+#   yt-dlp --cookies-from-browser chrome --cookies ~/.config/yt-dlp/cookies.txt --simulate <any-url>
+YTDLP_COOKIES_FILE = os.path.expanduser(
+    os.environ.get("YTDLP_COOKIES_FILE", "~/.config/yt-dlp/cookies.txt"))
+# Where cookies come from: "file" (default), "browser", or "none" (anonymous).
+# The toolkit's --cookies flag overrides this per run.
+YTDLP_COOKIES_SOURCE = os.environ.get("YTDLP_COOKIES_SOURCE", "file")
+COOKIE_SOURCES = ("file", "browser", "none")
+
+
+def _cookie_source():
+    """Resolve the effective source; a missing cookie file degrades to anonymous."""
+    if YTDLP_COOKIES_SOURCE not in COOKIE_SOURCES:
+        raise ValueError(f"YTDLP_COOKIES_SOURCE must be one of {COOKIE_SOURCES}, "
+                         f"got {YTDLP_COOKIES_SOURCE!r}")
+    if YTDLP_COOKIES_SOURCE == "file" and not os.path.isfile(YTDLP_COOKIES_FILE):
+        print(f"Warning: cookie file not found: {YTDLP_COOKIES_FILE} — running anonymously")
+        return "none"
+    if YTDLP_COOKIES_SOURCE == "browser" and not YTDLP_COOKIES_BROWSER:
+        return "none"
+    return YTDLP_COOKIES_SOURCE
 
 
 def ytdlp_cookie_opts():
-    """Return yt_dlp Python-API opts dict snippet for cookies-from-browser.
+    """Return yt_dlp Python-API opts dict snippet for cookies.
 
-    Empty dict if YTDLP_COOKIES_BROWSER is unset/empty so callers can
-    unconditionally `**`-merge.
+    Empty dict when running anonymously so callers can unconditionally `**`-merge.
     """
-    if not YTDLP_COOKIES_BROWSER:
-        return {}
-    return {"cookiesfrombrowser": (YTDLP_COOKIES_BROWSER,)}
+    src = _cookie_source()
+    if src == "file":
+        return {"cookiefile": YTDLP_COOKIES_FILE}
+    if src == "browser":
+        return {"cookiesfrombrowser": (YTDLP_COOKIES_BROWSER,)}
+    return {}
 
 
 def ytdlp_cookie_cli():
-    """Return CLI fragment `--cookies-from-browser <browser>` (shell-quoted), or ''."""
-    if not YTDLP_COOKIES_BROWSER:
-        return ""
-    return f"--cookies-from-browser {shlex.quote(YTDLP_COOKIES_BROWSER)}"
+    """Return CLI fragment `--cookies <file>` or `--cookies-from-browser <browser>`, or ''."""
+    src = _cookie_source()
+    if src == "file":
+        return f"--cookies {shlex.quote(YTDLP_COOKIES_FILE)}"
+    if src == "browser":
+        return f"--cookies-from-browser {shlex.quote(YTDLP_COOKIES_BROWSER)}"
+    return ""
 
 
 def ytdlp_meta_opts():

@@ -20,6 +20,8 @@ External Dependencies:
 
 Example:
     python content_summary_toolkit.py batch_entries.txt
+    python content_summary_toolkit.py batch_entries.txt --cookies browser
+    python content_summary_toolkit.py batch_entries.txt --cookies-file /tmp/c.txt
 """
 
 import sys
@@ -380,12 +382,21 @@ if __name__ == "__main__":
         0: Batch file processed successfully (individual entries may have failed)
         1: Batch file could not be processed (file not found, permission error, etc.)
     """
-    if len(sys.argv) != 2:
-        print("Usage: python fabric_backlog.py <batch_file>")
-        print("\nExample:")
-        print("  python fabric_backlog.py batch_entries.txt")
-        sys.exit(1)
+    import argparse
+    import fabric_utils
 
-    batch_file = sys.argv[1]
-    success = process_batch_file(batch_file)
+    parser = argparse.ArgumentParser(description="Batch-summarize YouTube/blog entries.")
+    parser.add_argument("batch_file")
+    parser.add_argument("--cookies", choices=fabric_utils.COOKIE_SOURCES,
+                        help="yt-dlp cookie source (default: $YTDLP_COOKIES_SOURCE or 'file')")
+    parser.add_argument("--cookies-file",
+                        help="cookies.txt path (default: $YTDLP_COOKIES_FILE or "
+                             "~/.config/yt-dlp/cookies.txt)")
+    args = parser.parse_args()
+    if args.cookies:
+        fabric_utils.YTDLP_COOKIES_SOURCE = args.cookies
+    if args.cookies_file:
+        fabric_utils.YTDLP_COOKIES_FILE = os.path.expanduser(args.cookies_file)
+
+    success = process_batch_file(args.batch_file)
     sys.exit(0 if success else 1)

@@ -210,7 +210,11 @@ def test_cookie_failure_falls_back_to_anonymous_fetch():
         return True, ""
 
     real = fabric_utils.run_command
+    real_source = fabric_utils.YTDLP_COOKIES_SOURCE
     fabric_utils.run_command = fake_run_command
+    # The fake keys on --cookies-from-browser; pin the source so the default
+    # ("file", when ~/.config/yt-dlp/cookies.txt exists) doesn't bypass it.
+    fabric_utils.YTDLP_COOKIES_SOURCE = "browser"
     dest = "/tmp/_transcript_fallback_check.txt"
     if os.path.exists(dest):
         os.remove(dest)
@@ -218,6 +222,7 @@ def test_cookie_failure_falls_back_to_anonymous_fetch():
         ok, reason = fabric_utils.fetch_transcript("https://www.youtube.com/watch?v=X", dest)
     finally:
         fabric_utils.run_command = real
+        fabric_utils.YTDLP_COOKIES_SOURCE = real_source
 
     assert ok, f"fallback did not recover the fetch: {reason}"
     assert len(calls) == 2, f"expected cookie attempt then anonymous retry, got {len(calls)}"
