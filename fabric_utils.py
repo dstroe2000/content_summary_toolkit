@@ -216,6 +216,22 @@ FABRIC_TIMEOUT = int(os.environ.get("FABRIC_TIMEOUT")
 FABRIC_SECONDS_PER_KB = float(os.environ.get("FABRIC_SECONDS_PER_KB", 2.0))
 FABRIC_TIMEOUT_MAX = int(os.environ.get("FABRIC_TIMEOUT_MAX", 1800))
 
+# Extra flags spliced into every `fabric` invocation. Some chat templates
+# raise on a system-only message ("No user query found in messages"), which is
+# how fabric sends a pattern by default -- `FABRIC_ARGS=-r` puts the pattern in
+# the user message instead. Empty by default, so existing backends are untouched.
+FABRIC_ARGS = os.environ.get("FABRIC_ARGS", "").strip()
+
+# ponytail: regex splice rather than threading a flag through 8 call sites.
+_FABRIC_TOKEN = re.compile(r"(?<![\w/-])fabric(?=\s)")
+
+
+def _apply_fabric_args(command):
+    """Splice ``FABRIC_ARGS`` in after each bare ``fabric`` token."""
+    if not FABRIC_ARGS:
+        return command
+    return _FABRIC_TOKEN.sub(f"fabric {FABRIC_ARGS}", command)
+
 
 def timeout_for(path):
     """Return a size-scaled fabric timeout for the file at ``path``.
@@ -509,6 +525,7 @@ def youtube_meta(video_url):
         using it as a filename. Falls back to ``("Unknown", "", "", "")`` if
         extraction fails.
     """
+    command = _apply_fabric_args(command)
     try:
         import yt_dlp
 
