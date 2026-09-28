@@ -186,8 +186,27 @@ MAX_FABRIC_ATTEMPTS = 3
 # Without this, subprocess.run(timeout=None) blocks the whole batch forever
 # when the LLM backend stalls -- a 68k-token transcript against a local
 # llama.cpp server is slow enough that "slow" and "hung" look identical.
-# Override with env var FABRIC_TIMEOUT.
-FABRIC_TIMEOUT = int(os.environ.get("FABRIC_TIMEOUT", 420))
+# Resolution order: env var FABRIC_TIMEOUT, then the FABRIC_TIMEOUT line in
+# fabric's own ~/.config/fabric/.env (the one place the user configures it),
+# then 420.
+FABRIC_ENV_FILE = os.path.expanduser("~/.config/fabric/.env")
+
+
+def _fabric_env(key, path=FABRIC_ENV_FILE):
+    """Return ``key``'s value from fabric's .env file, or None."""
+    try:
+        with open(path) as f:
+            for line in f:
+                name, sep, value = line.strip().partition("=")
+                if sep and name.strip() == key:
+                    return value.strip().strip("'\"")
+    except OSError:
+        pass
+    return None
+
+
+FABRIC_TIMEOUT = int(os.environ.get("FABRIC_TIMEOUT")
+                     or _fabric_env("FABRIC_TIMEOUT") or 420)
 
 # Generation time scales with input length, so a flat limit that fits a 100 KB
 # transcript kills a 375 KB one mid-answer. Measured on a local backend:

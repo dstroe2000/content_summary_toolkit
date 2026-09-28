@@ -12,6 +12,7 @@ from fabric_utils import (
     FABRIC_TIMEOUT,
     FABRIC_TIMEOUT_MAX,
     FabricTimeout,
+    _fabric_env,
     _overlap_words,
     _srt_to_timestamped,
     fetch_transcript,
@@ -111,8 +112,18 @@ def test_timeout_kills_the_whole_pipeline():
     assert not alive, f"pid {pid} survived the timeout"
 
 
-def test_default_timeout_is_seven_minutes():
-    assert FABRIC_TIMEOUT == 420, FABRIC_TIMEOUT
+def test_default_timeout_comes_from_fabric_env():
+    """FABRIC_TIMEOUT lives in fabric's .env; the toolkit must honour it."""
+    path = "/tmp/_fabric_env_check"
+    with open(path, "w") as f:
+        f.write("# comment\nDEFAULT_MODEL=x\nFABRIC_TIMEOUT=1200\n")
+    assert _fabric_env("FABRIC_TIMEOUT", path) == "1200"
+    assert _fabric_env("MISSING", path) is None
+    assert _fabric_env("FABRIC_TIMEOUT", "/nonexistent") is None
+    os.remove(path)
+    expected = int(os.environ.get("FABRIC_TIMEOUT")
+                   or _fabric_env("FABRIC_TIMEOUT") or 420)
+    assert FABRIC_TIMEOUT == expected, (FABRIC_TIMEOUT, expected)
 
 
 def test_timeout_scales_with_input_size():
@@ -123,7 +134,7 @@ def test_timeout_scales_with_input_size():
     assert timeout_for(path) == FABRIC_TIMEOUT, timeout_for(path)
     with open(path, "w") as f:
         f.write("x" * 375 * 1024)         # the transcript from the failing run
-    assert timeout_for(path) == 750, timeout_for(path)
+    assert timeout_for(path) == max(FABRIC_TIMEOUT, 750), timeout_for(path)
     with open(path, "w") as f:
         f.write("x" * 4000 * 1024)        # absurd input stays capped
     assert timeout_for(path) == FABRIC_TIMEOUT_MAX, timeout_for(path)
