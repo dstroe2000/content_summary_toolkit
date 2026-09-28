@@ -384,7 +384,53 @@ def filter_think_sections(text):
     Returns:
         str: Input stripped of think blocks and surrounding whitespace.
     """
-    return re.sub(r"<think>.*?</think>", "", text, flags=re.DOTALL).strip()
+    text = re.sub(r"<think>.*?</think>", "", text, flags=re.DOTALL)
+    # ponytail: some backends emit the CLOSING tag only -- the reasoning trace
+    # runs as plain text and is terminated by a bare `</think>`. Without this,
+    # the trace survives, buries the real output ~200 lines down, and
+    # promote_pseudo_header (first 5 non-empty lines) never sees the header.
+    # Everything before the last orphan close tag is trace, so drop it.
+    if "</think>" in text:
+        text = text.rsplit("</think>", 1)[1]
+    return text.strip()
+
+
+# fabric never sees a clock. stripped_input() deletes every "[HH:MM:SS] " prefix
+# before the transcript is piped in -- worth ~35% of a transcript's tokens, and
+# worth nothing to summarize. So a timestamp in fabric's *output* has no source:
+# the model interpolates one from position in the text. The signature is a giveaway
+# -- evenly spaced stamps that stop a third of the way into the video (observed:
+# 02:30/06:30/10:30/13:30/17:30 on a 40-minute episode whose real beats are at
+# 01:24/06:00/15:17/22:11/37:57, and a run of 00:42:00..00:55:30 on a 38:58 video).
+# Downstream those read as authoritative and get cited. The note enrichment pass is
+# what anchors a note against the cached, still-timestamped subtitle; fabric's job
+# is prose. Every caller either pipes through stripped_input() or feeds timestamp-free
+# HTML, so no path here can produce a true stamp.
+#
+# ponytail: bracketed HH:MM:SS only. That is 100% of the shapes observed in the
+# vault, and it cannot collide with a ratio or a verse the way a bare "(3:16)" would.
+# If fabric ever starts emitting "(MM:SS)", widen this -- don't widen it on spec.
+FABRICATED_TS_RE = re.compile(r"\[\s*\d{1,2}:[0-5]\d:[0-5]\d\s*\][ \t]*")
+
+# A heading or list item whose only content was a stamp is left as a bare marker.
+_EMPTY_MARKER_RE = re.compile(r"^[ \t]*(?:#{1,6}|[-*+]|\d+\.)[ \t]*$\n?", re.M)
+
+
+def strip_fabricated_timestamps(text):
+    """Remove fabric's invented ``[HH:MM:SS]`` citations from generated text.
+
+    Args:
+        text (str): Raw or think-filtered fabric output.
+
+    Returns:
+        tuple[str, int]: ``(clean_text, removed_count)``.
+    """
+    if not text:
+        return text, 0
+    clean, removed = FABRICATED_TS_RE.subn("", text)
+    if removed:
+        clean = _EMPTY_MARKER_RE.sub("", clean)
+    return clean, removed
 
 
 def extract_first_level1_header(text):
@@ -427,6 +473,57 @@ def generate_toc(headers):
     return "\n".join(toc_lines)
 
 
+def shift_heading_levels(text):
+    """Shift every ATX heading up one level when the text has no H1.
+
+    This model emits its top section as ``## ONE SENTENCE SUMMARY:`` where the
+    previous backend emitted ``# ONE SENTENCE SUMMARY:``. Promoting only the
+    first heading satisfies the H1 validator but leaves the rest of the note a
+    level below the vault's convention, so shift the whole family together and
+    keep relative structure intact.
+
+    Fenced blocks are skipped in BOTH passes -- a ``#`` inside python/bash is a
+    comment, and counting one as an H1 silently disables the shift.
+
+    Args:
+        text (str): Filtered fabric output.
+
+    Returns:
+        tuple[str, bool]: ``(text, shifted)``.
+    """
+    if not text:
+        return text, False
+
+    lines = text.split("\n")
+    fenced = False
+    has_h1 = False
+    has_lower = False
+    for line in lines:
+        if line.lstrip().startswith("```"):
+            fenced = not fenced
+            continue
+        if fenced:
+            continue
+        if re.match(r"^# ", line):
+            has_h1 = True
+            break
+        if re.match(r"^#{2,6} ", line):
+            has_lower = True
+    if has_h1 or not has_lower:
+        return text, False
+
+    out, fenced = [], False
+    for line in lines:
+        if line.lstrip().startswith("```"):
+            fenced = not fenced
+        elif not fenced:
+            m = re.match(r"^(#{2,6})( .*)$", line)
+            if m:
+                line = m.group(1)[1:] + m.group(2)
+        out.append(line)
+    return "\n".join(out), True
+
+
 def promote_pseudo_header(text):
     """Promote a plain heading-shaped first line to a level-1 header.
 
@@ -458,6 +555,15 @@ def promote_pseudo_header(text):
         if seen_non_empty > 5:
             break
         if stripped.startswith("#"):
+            # Already a heading, but the caller only gets here when there is no
+            # H1 -- so a leading `## TITLE` is the top header at the wrong
+            # level. Promote it rather than giving up (observed: this model
+            # emits `## ONE SENTENCE SUMMARY:` for every pattern).
+            m = re.match(r"^#{2,6}\s+(.*\S)\s*$", stripped)
+            if m:
+                title = m.group(1).strip()
+                lines[idx] = f"# {title}"
+                return "\n".join(lines), re.sub(r":+\s*$", "", title).strip()
             return text, None
         if len(stripped) <= 80 and re.match(r"^[A-Z][A-Z0-9 \-]+:?$", stripped):
             header_text = re.sub(r":+\s*$", "", stripped).strip()
@@ -481,6 +587,7 @@ def run_command(command, verbose=False, timeout=None):
         ``success`` is ``False`` and ``output`` contains the error text
         from stderr/exception.
     """
+    command = _apply_fabric_args(command)
     try:
         if verbose:
             print(f"  Running: {command}")
@@ -525,7 +632,6 @@ def youtube_meta(video_url):
         using it as a filename. Falls back to ``("Unknown", "", "", "")`` if
         extraction fails.
     """
-    command = _apply_fabric_args(command)
     try:
         import yt_dlp
 
@@ -789,26 +895,39 @@ def run_fabric_with_retry(
             # immediately and let the caller count it as its own failure class.
             if raw == "Command timed out":
                 raise FabricTimeout(pattern_label, timeout, time.time() - started)
-            if verbose:
-                snippet = raw[:100] if raw else ""
-                print(f"  [{pattern_label}] attempt {attempt}/{max_attempts}: fabric failed ({snippet})")
+            snippet = raw[:100] if raw else ""
+            print(f"  [{pattern_label}] attempt {attempt}/{max_attempts}: "
+                  f"fabric failed after {time.time() - started:.0f}s ({snippet})")
             if attempt < max_attempts and retry_delay > 0:
                 time.sleep(retry_delay)
             continue
 
         any_success = True
         filtered = filter_think_sections(raw)
+        filtered, faked = strip_fabricated_timestamps(filtered)
+        if faked:
+            print(f"  [{pattern_label}] dropped {faked} fabricated timestamp(s) "
+                  f"-- fabric was fed a de-timestamped transcript")
+        # ponytail: promote up-front, not only as a post-loop fallback. The
+        # header level is a formatting quirk, not a bad generation -- retrying
+        # costs a full regeneration (266s observed) and yields the same shape.
+        if extract_first_level1_header(filtered) is None:
+            filtered, _shifted = shift_heading_levels(filtered)
+        if extract_first_level1_header(filtered) is None:
+            patched_early, promoted_early = promote_pseudo_header(filtered)
+            if promoted_early is not None:
+                filtered = patched_early
         is_valid, reason = validate(filtered)
         last_output = filtered
         last_header = extract_first_level1_header(filtered)
 
         if is_valid:
-            if verbose and attempt > 1:
+            if attempt > 1:
                 print(f"  [{pattern_label}] recovered on attempt {attempt}")
             return True, filtered, last_header
 
-        if verbose:
-            print(f"  [{pattern_label}] attempt {attempt}/{max_attempts}: {reason}, retrying")
+        print(f"  [{pattern_label}] attempt {attempt}/{max_attempts}: {reason} "
+              f"after {time.time() - started:.0f}s, retrying")
         if attempt < max_attempts and retry_delay > 0:
             time.sleep(retry_delay)
 
@@ -817,15 +936,13 @@ def run_fabric_with_retry(
         # Handles deterministic fabric failures where retries cannot help.
         patched, promoted_header = promote_pseudo_header(last_output)
         if promoted_header is not None:
-            if verbose:
-                print(
-                    f"  [{pattern_label}] promoted pseudo-header "
-                    f"'{promoted_header}' after {max_attempts} failed attempts"
-                )
-            return True, patched, promoted_header
-        if verbose:
             print(
-                f"  [{pattern_label}] warning: no H1 after {max_attempts} attempts "
-                "and no promotable line, using raw output"
+                f"  [{pattern_label}] promoted pseudo-header "
+                f"'{promoted_header}' after {max_attempts} failed attempts"
             )
+            return True, patched, promoted_header
+        print(
+            f"  [{pattern_label}] warning: no H1 after {max_attempts} attempts "
+            "and no promotable line, using raw output"
+        )
     return any_success, last_output, last_header
