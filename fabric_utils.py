@@ -723,10 +723,13 @@ def fetch_transcript(video_url, dest_path):
             # ponytail: `en.*` also matches `en-ar`/`en-zh` -- English *translated
             # from* another language's captions, a round trip that mangles names and
             # jargon. Rank the native tracks ahead of those, then biggest first.
+            # `en-orig` ranks strictly first: when `en` is itself a back-translation
+            # it has more, shorter cues, so a size tie-break would pick it over the real
+            # track. A stub `en-orig` still falls through in _best_lines.
             def _rank(f):
                 tag = f[len("s."):-len(".srt")]
-                native = 0 if tag in ("en-orig", "en") or tag.startswith("en-US") \
-                    or tag.startswith("en-GB") else 1
+                native = 0 if tag == "en-orig" else 1 if tag == "en" or tag.startswith("en-US") \
+                    or tag.startswith("en-GB") else 2
                 return (native, -os.path.getsize(os.path.join(tmpdir, f)))
 
             return sorted(
