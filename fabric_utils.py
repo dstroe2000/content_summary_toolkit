@@ -773,6 +773,29 @@ def fetch_transcript(video_url, dest_path):
             ok, err = _ytdlp("", "--extractor-args 'youtube:player_client=android,ios'")
             lines = _best_lines()
 
+        # ponytail: final rung -- no client served captions, so transcribe the
+        # audio locally. Was a manual post-batch recovery; parakeet-mlx does a
+        # 57-min video in ~80 s, cheaper than punting the entry. Its srt goes
+        # through _best_lines, so a speechless trailer still fails the 200-char
+        # floor instead of becoming a fabricated note. Audio needs cookies:
+        # anonymous downloads 403.
+        if not lines and shutil.which("parakeet-mlx"):
+            print("... no captions on any client; transcribing audio with parakeet-mlx")
+            ok, err = run_command(
+                f"env -u NODE_OPTIONS yt-dlp {ytdlp_cookie_cli()} -f bestaudio "
+                f"-o {shlex.quote(os.path.join(tmpdir, 'a.%(ext)s'))} {shlex.quote(video_url)}",
+                timeout=900,
+            )
+            audio = [f for f in os.listdir(tmpdir) if f.startswith("a.")]
+            if ok and audio:
+                ok, err = run_command(
+                    f"parakeet-mlx --output-format srt --output-template s.asr "
+                    f"--output-dir {shlex.quote(tmpdir)} "
+                    f"{shlex.quote(os.path.join(tmpdir, audio[0]))}",
+                    timeout=1800,
+                )
+                lines = _best_lines()
+
         if not lines:
             if _srts():
                 return False, "no usable transcript (caption track has no speech)"

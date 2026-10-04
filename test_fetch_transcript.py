@@ -244,6 +244,44 @@ def test_cookie_failure_falls_back_to_anonymous_fetch():
     os.remove(dest)
 
 
+def test_no_captions_falls_back_to_asr():
+    """Every caption client comes back empty -> parakeet transcribes the audio."""
+    import fabric_utils
+
+    calls = []
+
+    def fake_run_command(cmd, timeout=None):
+        calls.append(cmd)
+        if "-f bestaudio" in cmd:
+            tmpdir = shlex.split(cmd.split(" -o ")[1])[0].rsplit("/", 1)[0]
+            open(os.path.join(tmpdir, "a.webm"), "w").close()
+        elif cmd.startswith("parakeet-mlx"):
+            tmpdir = shlex.split(cmd.split("--output-dir ")[1])[0]
+            with open(os.path.join(tmpdir, "s.asr.srt"), "w") as f:
+                f.write("".join(
+                    f"{i}\n00:00:{i:02d},000 --> 00:00:{i + 1:02d},000\n"
+                    f"spoken words transcribed locally from the audio track, part {i}\n\n"
+                    for i in range(1, 6)))
+        return True, ""
+
+    real, real_which = fabric_utils.run_command, fabric_utils.shutil.which
+    fabric_utils.run_command = fake_run_command
+    fabric_utils.shutil.which = lambda name: "/bin/" + name
+    dest = "/tmp/_transcript_asr_check.txt"
+    if os.path.exists(dest):
+        os.remove(dest)
+    try:
+        ok, reason = fabric_utils.fetch_transcript("https://www.youtube.com/watch?v=X", dest)
+    finally:
+        fabric_utils.run_command, fabric_utils.shutil.which = real, real_which
+
+    assert ok, f"ASR fallback did not recover the fetch: {reason}"
+    assert calls[-1].startswith("parakeet-mlx"), calls
+    with open(dest) as f:
+        assert f.readline().startswith("[00:00:01] spoken words"), "ASR srt not converted"
+    os.remove(dest)
+
+
 def test_live():
     ok, reason = fetch_transcript(
         "https://www.youtube.com/watch?v=Oz4p0ESLJV0", "/tmp/_transcript_check.txt")
@@ -259,7 +297,7 @@ if __name__ == "__main__":
     print("srt parsing OK")
     test_timeout_raises_without_retrying()
     test_timeout_kills_the_whole_pipeline()
-    test_default_timeout_is_seven_minutes()
+    test_default_timeout_comes_from_fabric_env()
     test_timeout_scales_with_input_size()
     test_strip_removes_timing_noise_and_nothing_else()
     test_oversized_input_is_rejected_not_truncated()
@@ -267,6 +305,8 @@ if __name__ == "__main__":
     print("timeout handling OK")
     test_cookie_failure_falls_back_to_anonymous_fetch()
     print("cookie fallback OK")
+    test_no_captions_falls_back_to_asr()
+    print("ASR fallback OK")
     if "--live" in sys.argv:
         test_live()
         print("live fetch OK")
