@@ -56,6 +56,7 @@ from fabric_utils import (
     extract_first_level1_header,
     generate_toc,
     promote_pseudo_header,
+    restore_references_position,
     run_command,
     ytdlp_cookie_cli,
     ytdlp_cookie_opts,
@@ -511,6 +512,8 @@ def _run_fabric_pattern(pattern_name, subtitle_file, verbose=False):
             continue
 
         filtered = filter_think_sections(output)
+        if pattern_name == "extract_wisdom":
+            filtered = restore_references_position(filtered)
         last_filtered = filtered
         is_valid, reason = _validate_fabric_output(pattern_name, filtered)
 

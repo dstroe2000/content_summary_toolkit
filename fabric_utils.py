@@ -433,6 +433,62 @@ def strip_fabricated_timestamps(text):
     return clean, removed
 
 
+# extract_wisdom asks for REFERENCES right after SUMMARY: in last-list position the
+# model read the closing reference list as end-of-document and stopped before
+# ONE-SENTENCE TAKEAWAY / RECOMMENDATIONS (12/36 runs), and late short-name lists
+# ran away to the token cap. Moved up, 18/18 clean (2026-10-04 A/B, vault note
+# "fabric pattern updates"). Notes keep the old reading order, so the section is
+# put back here after generation.
+_H1_LINE_RE = re.compile(r"^#[ \t]+(.+?)[ \t:]*$")
+
+
+def restore_references_position(text):
+    """Move extract_wisdom's ``# REFERENCES`` block back after ``# FACTS``.
+
+    Falls back to just before ``# ONE-SENTENCE TAKEAWAY`` when FACTS is
+    missing. No-op when REFERENCES is absent or already in place, so it is
+    safe on any pattern's output and idempotent.
+
+    Args:
+        text (str): extract_wisdom output.
+
+    Returns:
+        str: The same text with the REFERENCES block relocated.
+    """
+    if not text:
+        return text
+    blocks, names = [[]], [None]  # block 0 = anything before the first H1
+    for line in text.splitlines(keepends=True):
+        m = _H1_LINE_RE.match(line.rstrip("\n"))
+        if m:
+            blocks.append([])
+            names.append(m.group(1).strip().upper())
+        blocks[-1].append(line)
+    if "REFERENCES" not in names:
+        return text
+    ref = names.index("REFERENCES")
+    if "FACTS" in names:
+        target = names.index("FACTS") + 1
+    elif "ONE-SENTENCE TAKEAWAY" in names:
+        target = names.index("ONE-SENTENCE TAKEAWAY")
+    else:
+        return text
+    if ref in (target - 1, target):
+        return text  # already directly after FACTS / before the takeaway
+    moved = blocks.pop(ref)
+    if target > ref:
+        target -= 1
+    for block in (blocks[target - 1], moved):
+        # an unterminated last line (FACTS ending the output) would glue the
+        # next heading onto it: "...decisions.# REFERENCES"
+        if block and not block[-1].endswith("\n"):
+            block[-1] += "\n"
+        if block and block[-1].strip():
+            block.append("\n")
+    blocks.insert(target, moved)
+    return "".join("".join(b) for b in blocks)
+
+
 def extract_first_level1_header(text):
     """Return the text of the first ``# `` header, trailing colons removed.
 
@@ -934,6 +990,8 @@ def run_fabric_with_retry(
         if faked:
             print(f"  [{pattern_label}] dropped {faked} fabricated timestamp(s) "
                   f"-- fabric was fed a de-timestamped transcript")
+        if pattern_label == "extract_wisdom":
+            filtered = restore_references_position(filtered)
         # ponytail: promote up-front, not only as a post-loop fallback. The
         # header level is a formatting quirk, not a bad generation -- retrying
         # costs a full regeneration (266s observed) and yields the same shape.

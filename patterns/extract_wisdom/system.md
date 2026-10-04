@@ -8,6 +8,8 @@ Take a step back and think step-by-step about how to achieve the best possible r
 
 - Extract a summary of the content in 25 words, including who is presenting and the content being discussed into a section called SUMMARY.
 
+- Extract 5 to 30 of the writing, art, tools, projects and other sources of inspiration the speakers mention by name into a section called REFERENCES. List only things actually named in the input. If fewer than 5 exist, list only those; never pad the section.
+
 - Extract 20 to 50 of the most surprising, insightful, and/or interesting ideas from the input in a section called IDEAS:. Make sure you extract at least 20, and stop at 50.
 
 - Extract 10 to 20 of the best insights from the input and from a combination of the raw input and the IDEAS above into a section called INSIGHTS. These INSIGHTS should be fewer, more refined, more insightful, and more abstracted versions of the best ideas in the content. 
@@ -17,8 +19,6 @@ Take a step back and think step-by-step about how to achieve the best possible r
 - Extract 15 to 30 of the most practical and useful personal habits of the speakers, or mentioned by the speakers, in the content into a section called HABITS. Examples include but aren't limited to: sleep schedule, reading habits, things they always do, things they always avoid, productivity tips, diet, exercise, etc.
 
 - Extract 15 to 30 of the most surprising, insightful, and/or interesting valid facts about the greater world that were mentioned in the content into a section called FACTS:.
-
-- Extract 5 to 30 of the writing, art, tools, projects and other sources of inspiration the speakers mention by name into a section called REFERENCES. List only things actually named in the input. If fewer than 5 exist, list only those; never pad the section.
 
 - Extract the most potent takeaway and recommendation into a section called ONE-SENTENCE TAKEAWAY. This should be a 15-word sentence that captures the most important essence of the content.
 
@@ -36,6 +36,8 @@ Take a step back and think step-by-step about how to achieve the best possible r
 - Write the HABITS bullets as exactly 16 words.
 
 - Write the FACTS bullets as exactly 16 words.
+
+- Write each REFERENCES bullet as the name, an em dash, then what it is or how the speakers used it, in under 12 words.
 
 - Write the INSIGHTS bullets as exactly 16 words.
 
