@@ -683,10 +683,11 @@ def youtube_meta(video_url):
         video_url (str): YouTube video URL.
 
     Returns:
-        tuple[str, str, str, str]: ``(author_name, channel_url, description, title)``.
-        ``title`` is raw (uncleaned) -- run it through ``clean_title`` before
-        using it as a filename. Falls back to ``("Unknown", "", "", "")`` if
-        extraction fails.
+        tuple[str, str, str, str, str]: ``(author_name, channel_url, description,
+        title, live_status)``. ``title`` is raw (uncleaned) -- run it through
+        ``clean_title`` before using it as a filename. ``live_status`` is yt-dlp's
+        (``is_live``, ``is_upcoming``, ``was_live``, ``not_live``) or ``""``.
+        Falls back to ``("Unknown", "", "", "", "")`` if extraction fails.
     """
     try:
         import yt_dlp
@@ -706,10 +707,10 @@ def youtube_meta(video_url):
             channel_url = uploader_url
 
         return (author, channel_url, (info.get("description") or "").strip(),
-                (info.get("title") or "").strip())
+                (info.get("title") or "").strip(), info.get("live_status") or "")
     except Exception as e:
         print(f"Warning: Could not extract video metadata: {e}")
-        return "Unknown", "", "", ""
+        return "Unknown", "", "", "", ""
 
 
 _VIDEO_ID_RE = re.compile(r"(?:youtube\.com/watch\?(?:[^ ]*&)?v=|youtu\.be/)([\w-]{11})")
@@ -919,6 +920,33 @@ def _default_validator(filtered_text):
     return True, ""
 
 
+# RECOMMENDATIONS is extract_wisdom's last section. When the model falls into a
+# repetition loop (FACTS/IDEAS restating the same bullet with small variations)
+# it exhausts its output budget and never reaches it -- the note keeps its TOC
+# and headings and looks fine. 5/96 notes on 2026-10-04, every one fixed by a
+# single regeneration: sampling runs at temp 0.7, so the loop is not in the input.
+_RECOMMENDATIONS_RE = re.compile(r"(?m)^#\s+RECOMMENDATIONS\b")
+
+
+def wisdom_is_complete(text):
+    """True if extract_wisdom output reached its final RECOMMENDATIONS section."""
+    return bool(_RECOMMENDATIONS_RE.search(text or ""))
+
+
+def wisdom_validator(filtered_text):
+    """extract_wisdom validator: an H1 header AND the closing RECOMMENDATIONS section.
+
+    Returns:
+        tuple[bool, str]: ``(is_valid, reason)``.
+    """
+    ok, reason = _default_validator(filtered_text)
+    if not ok:
+        return ok, reason
+    if not wisdom_is_complete(filtered_text):
+        return False, "truncated (no RECOMMENDATIONS -- likely a repetition loop)"
+    return True, ""
+
+
 def run_fabric_with_retry(
     command,
     pattern_label,
@@ -1014,6 +1042,14 @@ def run_fabric_with_retry(
               f"after {time.time() - started:.0f}s, retrying")
         if attempt < max_attempts and retry_delay > 0:
             time.sleep(retry_delay)
+
+    if any_success and last_header is not None:
+        # The header is fine; a stricter validator (e.g. wisdom_validator) failed.
+        # Keep the last output -- a partial section beats none -- and let the
+        # caller re-check and report it.
+        print(f"  [{pattern_label}] warning: still failing after {max_attempts} "
+              f"attempts ({reason}), keeping last output")
+        return True, last_output, last_header
 
     if any_success:
         # Last-resort: promote a plain heading-like first line to H1.

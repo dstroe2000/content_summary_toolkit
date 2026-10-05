@@ -84,7 +84,7 @@ def process_srt(srt_path, title, url, output_folder, overwrite=False, verbose=Fa
     # doubles the requests YouTube sees per video, which is what gets a batch
     # rate-limited.
     print(f"  metadata ...")
-    author, channel_url, description, _title = youtube_meta(url)
+    author, channel_url, description, _title, _live = youtube_meta(url)
 
     fabric_timeout = timeout_for(srt_path)
     fits, est_tokens = context_check(srt_path)

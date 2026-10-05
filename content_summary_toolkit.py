@@ -30,6 +30,8 @@ import os
 import time
 from youtube_summary_generator import (
     process_youtube_entry,
+    INCOMPLETE,
+    LIVE_SKIP,
     OVERSIZED_ERROR,
     SUBTITLE_ERROR,
 )
@@ -116,8 +118,9 @@ def _process_youtube(entry):
         entry (str): Markdown-formatted entry "[title](youtube-url)"
 
     Returns:
-        str | FabricTimeout: 'ok' on success, SUBTITLE_ERROR if the transcript
-        couldn't be fetched, OVERSIZED_ERROR if it does not fit the model's
+        str | FabricTimeout: 'ok' on success, INCOMPLETE if the note was written
+        but extract_wisdom stayed truncated, LIVE_SKIP for a live/upcoming
+        stream, SUBTITLE_ERROR if the transcript couldn't be fetched, OVERSIZED_ERROR if it does not fit the model's
         context window, the FabricTimeout instance if a pattern stalled (it
         carries pattern/elapsed/transcript size for reporting), 'error' for any
         other failure.
@@ -128,7 +131,7 @@ def _process_youtube(entry):
     """
     try:
         result = process_youtube_entry(entry)
-        if result in (SUBTITLE_ERROR, OVERSIZED_ERROR):
+        if result in (SUBTITLE_ERROR, OVERSIZED_ERROR, LIVE_SKIP, INCOMPLETE):
             return result
         if result == 'error':   # e.g. bare URL whose title could not be fetched
             return 'error'
@@ -180,6 +183,8 @@ def _print_summary_report(stats, elapsed_time):
             - subtitle_errors (int): Entries aborted because no transcript could be fetched
             - oversized_errors (int): Entries whose transcript exceeds the model context window
             - timeout_errors (int): Entries aborted because a fabric pattern exceeded FABRIC_TIMEOUT
+            - live_skips (int): Live or upcoming streams, skipped until they end
+            - incomplete (list): Notes written with a truncated extract_wisdom section
             - errors (list): List of error messages
         elapsed_time (float): Total time taken for batch processing in seconds
 
@@ -197,6 +202,8 @@ def _print_summary_report(stats, elapsed_time):
     print(f"Subtitle errors:      {stats.get('subtitle_errors', 0)}")
     print(f"Oversized inputs:     {stats.get('oversized_errors', 0)}")
     print(f"Timeout errors:       {stats.get('timeout_errors', 0)}")
+    print(f"Live streams:         {stats.get('live_skips', 0)}")
+    print(f"Incomplete notes:     {len(stats.get('incomplete', []))}")
     print(f"Errors:               {len(stats['errors'])}")
 
     # Calculate success rate
@@ -226,6 +233,11 @@ def _print_summary_report(stats, elapsed_time):
         print("\nErrors encountered:")
         for error in stats['errors']:
             print(f"  - {error}")
+
+    if stats.get('incomplete'):
+        print("\nWritten but truncated (regenerate these):")
+        for line in stats['incomplete']:
+            print(f"  - {line}")
 
     print("=" * 50)
 
@@ -279,6 +291,8 @@ def process_batch_file(batch_file_path):
         'subtitle_errors': 0,
         'oversized_errors': 0,
         'timeout_errors': 0,
+        'live_skips': 0,
+        'incomplete': [],
         'errors': []
     }
 
@@ -306,6 +320,16 @@ def process_batch_file(batch_file_path):
                     result = _process_youtube(entry)
                     if result == 'ok':
                         stats['processed_youtube'] += 1
+                    elif result == INCOMPLETE:
+                        # The note exists, so it counts as processed, but it
+                        # needs a regeneration -- list it in the summary.
+                        stats['processed_youtube'] += 1
+                        stats['incomplete'].append(
+                            f"Line {line_num}: INCOMPLETE (no RECOMMENDATIONS) - {title or url}")
+                    elif result == LIVE_SKIP:
+                        stats['live_skips'] += 1
+                        stats['errors'].append(
+                            f"Line {line_num}: LIVE STREAM (retry after it ends) - {title or url}")
                     elif result == SUBTITLE_ERROR:
                         stats['subtitle_errors'] += 1
                         error_msg = f"Line {line_num}: SUBTITLE ERROR - {title or url}"

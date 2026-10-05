@@ -50,6 +50,8 @@ from fabric_utils import (
     generate_toc,
     context_check,
     stripped_input,
+    wisdom_is_complete,
+    wisdom_validator,
     MAX_INPUT_TOKENS,
     MODEL_CONTEXT_TOKENS,
     run_fabric_with_retry,
@@ -70,6 +72,16 @@ SUBTITLE_ERROR = "subtitle_error"
 # sent whole, and sending it anyway buys a summary of a silently cropped
 # transcript.
 OVERSIZED_ERROR = "oversized_error"
+
+# Status returned for a stream that is live or scheduled: no captions exist yet
+# and the ASR fallback's audio download never ends, so it can only time out.
+# Re-queue the URL once yt-dlp reports it ``was_live``.
+LIVE_SKIP = "live_skip"
+
+# Status returned when the note was written but extract_wisdom still lacked its
+# RECOMMENDATIONS tail after every retry (a repetition loop). The batch counts
+# these separately so the truncated note gets regenerated or trimmed by hand.
+INCOMPLETE = "incomplete"
 
 
 def process_youtube_entry(entry):
@@ -158,7 +170,12 @@ def process_youtube_entry(entry):
 
     # Channel info, description and title ship in the same yt-dlp payload; one call.
     print("Extracting channel information and description...")
-    author_name, channel_url, video_description, meta_title = youtube_meta(reference)
+    author_name, channel_url, video_description, meta_title, live_status = \
+        youtube_meta(reference)
+    if live_status in ("is_live", "is_upcoming"):
+        print(f"\n!!! LIVE STREAM ({live_status}): {title or meta_title or reference}\n"
+              f"    no captions until it ends -- re-queue it later\n")
+        return LIVE_SKIP
 
     # A bare-URL entry has no title to name files with. Bail rather than write
     # to a placeholder filename that no later run would ever match.
@@ -246,7 +263,8 @@ def process_youtube_entry(entry):
             print("Extracting YouTube Wisdom ...")
             wisdom_cmd = f"{subtitle_in} | fabric -p extract_wisdom"
             success, filtered_extract_wisdom, header_wisdom = run_fabric_with_retry(
-                wisdom_cmd, "extract_wisdom", timeout=fabric_timeout)
+                wisdom_cmd, "extract_wisdom", timeout=fabric_timeout,
+                validate=wisdom_validator)
             if not success:
                 print("Error: fabric extract_wisdom failed; aborting")
                 return
@@ -316,9 +334,13 @@ def process_youtube_entry(entry):
             f.write(content)
         print(f"""
 Created file: '{filename}'
---- 
+---
 
 """)
+        if not wisdom_is_complete(filtered_extract_wisdom):
+            print(f"!!! INCOMPLETE: {title}\n    extract_wisdom has no RECOMMENDATIONS "
+                  f"after retries -- regenerate or trim this note\n")
+            return INCOMPLETE
     except Exception as e:
         print(f"Error writing file: {e}")
 
