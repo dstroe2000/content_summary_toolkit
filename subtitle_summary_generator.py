@@ -43,6 +43,8 @@ from fabric_utils import (
     MAX_INPUT_TOKENS,
     run_fabric_with_retry,
     timeout_for,
+    wisdom_is_complete,
+    wisdom_validator,
 )
 
 
@@ -248,12 +250,16 @@ def process_subtitle_file(file_path, overwrite=False, verbose=False,
             result['reason'] = 'YouTube summary pattern failed'
             return result
 
-        # 3. Extract wisdom using fabric's extract_wisdom pattern (retry if no H1 header)
+        # 3. Extract wisdom using fabric's extract_wisdom pattern (retry if no H1
+        # header, or if a repetition loop cut it off before RECOMMENDATIONS)
         if verbose:
             print("  Extracting wisdom...")
         wisdom_cmd = f'{file_in} | fabric -p extract_wisdom'
         success, filtered_extract_wisdom, header_wisdom = run_fabric_with_retry(
-            wisdom_cmd, "extract_wisdom", verbose, timeout=fabric_timeout)
+            wisdom_cmd, "extract_wisdom", verbose, timeout=fabric_timeout,
+            validate=wisdom_validator)
+        if not wisdom_is_complete(filtered_extract_wisdom):
+            result['incomplete'] = True
         if not success:
             result['reason'] = 'Extract wisdom pattern failed'
             return result
