@@ -265,8 +265,10 @@ def test_no_captions_falls_back_to_asr():
         return True, ""
 
     real, real_which = fabric_utils.run_command, fabric_utils.shutil.which
+    real_ready = fabric_utils._nemotron_ready
     fabric_utils.run_command = fake_run_command
     fabric_utils.shutil.which = lambda name: "/bin/" + name
+    fabric_utils._nemotron_ready = lambda: False   # no mlx-audio venv -> parakeet
     dest = "/tmp/_transcript_asr_check.txt"
     if os.path.exists(dest):
         os.remove(dest)
@@ -274,11 +276,57 @@ def test_no_captions_falls_back_to_asr():
         ok, reason = fabric_utils.fetch_transcript("https://www.youtube.com/watch?v=X", dest)
     finally:
         fabric_utils.run_command, fabric_utils.shutil.which = real, real_which
+        fabric_utils._nemotron_ready = real_ready
 
     assert ok, f"ASR fallback did not recover the fetch: {reason}"
     assert calls[-1].startswith("parakeet-mlx"), calls
     with open(dest) as f:
         assert f.readline().startswith("[00:00:01] spoken words"), "ASR srt not converted"
+    os.remove(dest)
+
+
+def test_no_captions_nemotron_diarizes_conversations():
+    """No captions + mlx-audio venv -> Nemotron ASR, and a 2-voice probe makes
+    the speaker-labelled srt the transcript fabric sees."""
+    import fabric_utils
+
+    calls = []
+
+    def srt(path, label):
+        with open(path, "w") as f:
+            f.write("".join(
+                f"{i}\n00:00:{i:02d},000 --> 00:00:{i + 1:02d},000\n"
+                f"{label}spoken words transcribed locally from the audio, part {i}\n\n"
+                for i in range(1, 6)))
+
+    def fake_run_command(cmd, timeout=None):
+        calls.append(cmd)
+        if "-f bestaudio" in cmd:
+            tmpdir = shlex.split(cmd.split(" -o ")[1])[0].rsplit("/", 1)[0]
+            open(os.path.join(tmpdir, "a.webm"), "w").close()
+        elif "nemotron_srt.py" in cmd:
+            tmpdir = shlex.split(cmd.split("--out-dir ")[1])[0]
+            open(os.path.join(tmpdir, "s.asr.wav"), "w").close()
+            srt(os.path.join(tmpdir, "s.asr.srt"), "")
+        elif "--probe" in cmd:
+            return True, '{\n "verdict": "multi",\n "speakers": 2\n}'
+        elif "diarize_srt.py" in cmd:
+            srt(shlex.split(cmd.split("--out ")[1])[0], "[SPEAKER_01] ")
+        return True, ""
+
+    real, real_ready = fabric_utils.run_command, fabric_utils._nemotron_ready
+    fabric_utils.run_command = fake_run_command
+    fabric_utils._nemotron_ready = lambda: True
+    dest = "/tmp/_transcript_nemotron_check.txt"
+    try:
+        ok, reason = fabric_utils.fetch_transcript("https://www.youtube.com/watch?v=X", dest)
+    finally:
+        fabric_utils.run_command, fabric_utils._nemotron_ready = real, real_ready
+
+    assert ok, f"Nemotron fallback did not recover the fetch: {reason}"
+    assert not any(c.startswith("parakeet-mlx") for c in calls), calls
+    with open(dest) as f:
+        assert f.readline().startswith("[00:00:01] [SPEAKER_01] spoken"), "labelled srt not chosen"
     os.remove(dest)
 
 
@@ -306,6 +354,7 @@ if __name__ == "__main__":
     test_cookie_failure_falls_back_to_anonymous_fetch()
     print("cookie fallback OK")
     test_no_captions_falls_back_to_asr()
+    test_no_captions_nemotron_diarizes_conversations()
     print("ASR fallback OK")
     if "--live" in sys.argv:
         test_live()

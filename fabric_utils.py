@@ -831,13 +831,12 @@ def fetch_transcript(video_url, dest_path):
             lines = _best_lines()
 
         # ponytail: final rung -- no client served captions, so transcribe the
-        # audio locally. Was a manual post-batch recovery; parakeet-mlx does a
-        # 57-min video in ~80 s, cheaper than punting the entry. Its srt goes
+        # audio locally. Was a manual post-batch recovery; local ASR does a
+        # 67-min video in ~80 s, cheaper than punting the entry. Its srt goes
         # through _best_lines, so a speechless trailer still fails the 200-char
         # floor instead of becoming a fabricated note. Audio needs cookies:
         # anonymous downloads 403.
-        if not lines and shutil.which("parakeet-mlx"):
-            print("... no captions on any client; transcribing audio with parakeet-mlx")
+        if not lines and (_nemotron_ready() or shutil.which("parakeet-mlx")):
             ok, err = run_command(
                 f"env -u NODE_OPTIONS yt-dlp {ytdlp_cookie_cli()} -f bestaudio "
                 f"-o {shlex.quote(os.path.join(tmpdir, 'a.%(ext)s'))} {shlex.quote(video_url)}",
@@ -845,12 +844,15 @@ def fetch_transcript(video_url, dest_path):
             )
             audio = [f for f in os.listdir(tmpdir) if f.startswith("a.")]
             if ok and audio:
-                ok, err = run_command(
-                    f"parakeet-mlx --output-format srt --output-template s.asr "
-                    f"--output-dir {shlex.quote(tmpdir)} "
-                    f"{shlex.quote(os.path.join(tmpdir, audio[0]))}",
-                    timeout=1800,
-                )
+                audio = os.path.join(tmpdir, audio[0])
+                if not (_nemotron_ready() and _nemotron_transcribe(audio, tmpdir)) \
+                        and shutil.which("parakeet-mlx"):
+                    print("... no captions on any client; transcribing audio with parakeet-mlx")
+                    ok, err = run_command(
+                        f"parakeet-mlx --output-format srt --output-template s.asr "
+                        f"--output-dir {shlex.quote(tmpdir)} {shlex.quote(audio)}",
+                        timeout=1800,
+                    )
                 lines = _best_lines()
 
         if not lines:
@@ -865,6 +867,52 @@ def fetch_transcript(video_url, dest_path):
         return False, str(e)
     finally:
         shutil.rmtree(tmpdir, ignore_errors=True)
+
+
+# Nemotron ASR (EN model for en) + Nemotron 3 Diarization live in the audio-to-srt skill and
+# its mlx-audio venv; the toolkit borrows them rather than carrying a copy.
+NEMO_PY = os.path.expanduser(os.environ.get("NEMO_PY", "~/.venvs/mlx-audio/bin/python"))
+AUDIO_TO_SRT_SCRIPTS = os.path.expanduser(os.environ.get(
+    "AUDIO_TO_SRT_SCRIPTS",
+    "~/.claude/plugins/marketplaces/compound-kb/note-alchemy/skills/audio-to-srt/scripts"))
+
+
+def _nemotron_ready():
+    return os.path.exists(NEMO_PY) and os.path.exists(
+        os.path.join(AUDIO_TO_SRT_SCRIPTS, "nemotron_srt.py"))
+
+
+def _nemotron_transcribe(audio, tmpdir):
+    """ASR + diarization -> ``s.asr.srt``, plus ``s.asr.speakers.srt`` when the
+    probe hears more than one voice. Returns False if the ASR step failed.
+
+    The labelled copy is larger than the plain one, so ``_srts`` ranks it first
+    and fabric sees ``[SPEAKER_00] ...`` on every cue -- the attribution it
+    otherwise guesses. A single voice keeps the plain srt: a label on every
+    line would be noise.
+    """
+    print("... no captions on any client; transcribing audio with Nemotron ASR")
+    py, q = f"env -u NODE_OPTIONS {shlex.quote(NEMO_PY)} -I", shlex.quote
+    wav, srt = os.path.join(tmpdir, "s.asr.wav"), os.path.join(tmpdir, "s.asr.srt")
+    ok, err = run_command(
+        f"ffmpeg -nostdin -loglevel error -y -i {q(audio)} -ac 1 -ar 16000 {q(wav)} && "
+        f"{py} {q(os.path.join(AUDIO_TO_SRT_SCRIPTS, 'nemotron_srt.py'))} "
+        f"--audio {q(wav)} --lang en --out-dir {q(tmpdir)}",
+        timeout=1800,
+    )
+    if not (ok and os.path.exists(srt)):
+        print(f"... Nemotron ASR failed ({(err or '').splitlines()[-1:]}); trying parakeet-mlx")
+        return False
+    diar = q(os.path.join(AUDIO_TO_SRT_SCRIPTS, "diarize_srt.py"))
+    ok, out = run_command(f"{py} {diar} --probe --audio {q(wav)}", timeout=600)
+    if ok and '"verdict": "multi"' in out:
+        ok, err = run_command(
+            f"{py} {diar} --wav {q(wav)} --srt {q(srt)} "
+            f"--out {q(os.path.join(tmpdir, 's.asr.speakers.srt'))}", timeout=600)
+        print("... diarized: speaker-labelled transcript" if ok
+              else f"... diarization failed, plain transcript kept: {err[-200:]}")
+    os.remove(wav)
+    return True
 
 
 def _srt_to_timestamped(srt_text):
