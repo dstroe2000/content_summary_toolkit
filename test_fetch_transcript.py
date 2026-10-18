@@ -325,6 +325,8 @@ def test_no_captions_nemotron_diarizes_conversations():
 
     assert ok, f"Nemotron fallback did not recover the fetch: {reason}"
     assert not any(c.startswith("parakeet-mlx") for c in calls), calls
+    asr = next(c for c in calls if "nemotron_srt.py" in c)
+    assert asr.index("qwen_srt.py") < asr.index("|| ") < asr.index("nemotron_srt.py"), asr
     with open(dest) as f:
         assert f.readline().startswith("[00:00:01] [SPEAKER_01] spoken"), "labelled srt not chosen"
     os.remove(dest)

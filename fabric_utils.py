@@ -869,8 +869,8 @@ def fetch_transcript(video_url, dest_path):
         shutil.rmtree(tmpdir, ignore_errors=True)
 
 
-# Nemotron ASR (EN model for en) + Nemotron 3 Diarization live in the audio-to-srt skill and
-# its mlx-audio venv; the toolkit borrows them rather than carrying a copy.
+# Qwen3-ASR + aligner (Nemotron EN as fallback) and Nemotron 3 Diarization live in the
+# audio-to-srt skill and its mlx-audio venv; the toolkit borrows them rather than carrying a copy.
 NEMO_PY = os.path.expanduser(os.environ.get("NEMO_PY", "~/.venvs/mlx-audio/bin/python"))
 AUDIO_TO_SRT_SCRIPTS = os.path.expanduser(os.environ.get(
     "AUDIO_TO_SRT_SCRIPTS",
@@ -891,17 +891,18 @@ def _nemotron_transcribe(audio, tmpdir):
     otherwise guesses. A single voice keeps the plain srt: a label on every
     line would be noise.
     """
-    print("... no captions on any client; transcribing audio with Nemotron ASR")
+    print("... no captions on any client; transcribing audio with Qwen3-ASR (Nemotron as fallback)")
     py, q = f"env -u NODE_OPTIONS {shlex.quote(NEMO_PY)} -I", shlex.quote
     wav, srt = os.path.join(tmpdir, "s.asr.wav"), os.path.join(tmpdir, "s.asr.srt")
+    asr = " || ".join(
+        f"{py} {q(os.path.join(AUDIO_TO_SRT_SCRIPTS, s))} --audio {q(wav)} --lang en --out-dir {q(tmpdir)}"
+        for s in ("qwen_srt.py", "nemotron_srt.py"))
     ok, err = run_command(
-        f"ffmpeg -nostdin -loglevel error -y -i {q(audio)} -ac 1 -ar 16000 {q(wav)} && "
-        f"{py} {q(os.path.join(AUDIO_TO_SRT_SCRIPTS, 'nemotron_srt.py'))} "
-        f"--audio {q(wav)} --lang en --out-dir {q(tmpdir)}",
+        f"ffmpeg -nostdin -loglevel error -y -i {q(audio)} -ac 1 -ar 16000 {q(wav)} && ( {asr} )",
         timeout=1800,
     )
     if not (ok and os.path.exists(srt)):
-        print(f"... Nemotron ASR failed ({(err or '').splitlines()[-1:]}); trying parakeet-mlx")
+        print(f"... Qwen and Nemotron ASR failed ({(err or '').splitlines()[-1:]}); trying parakeet-mlx")
         return False
     diar = q(os.path.join(AUDIO_TO_SRT_SCRIPTS, "diarize_srt.py"))
     ok, out = run_command(f"{py} {diar} --probe --audio {q(wav)}", timeout=600)
