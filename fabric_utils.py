@@ -975,6 +975,7 @@ def _default_validator(filtered_text):
 # and headings and looks fine. 5/96 notes on 2026-10-04, every one fixed by a
 # single regeneration: sampling runs at temp 0.7, so the loop is not in the input.
 _RECOMMENDATIONS_RE = re.compile(r"(?m)^#\s+RECOMMENDATIONS\b")
+_TAKEAWAY_RE = re.compile(r"(?m)^#\s+ONE-SENTENCE TAKEAWAY\b")
 
 
 def wisdom_is_complete(text):
@@ -983,7 +984,8 @@ def wisdom_is_complete(text):
 
 
 def wisdom_validator(filtered_text):
-    """extract_wisdom validator: an H1 header AND the closing RECOMMENDATIONS section.
+    """extract_wisdom validator: an H1 header, the closing RECOMMENDATIONS section,
+    and the ONE-SENTENCE TAKEAWAY (the grounded pattern can skip it outright).
 
     Returns:
         tuple[bool, str]: ``(is_valid, reason)``.
@@ -993,6 +995,8 @@ def wisdom_validator(filtered_text):
         return ok, reason
     if not wisdom_is_complete(filtered_text):
         return False, "truncated (no RECOMMENDATIONS -- likely a repetition loop)"
+    if not _TAKEAWAY_RE.search(filtered_text):
+        return False, "missing ONE-SENTENCE TAKEAWAY section"
     return True, ""
 
 

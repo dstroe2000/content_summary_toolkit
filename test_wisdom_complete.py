@@ -8,7 +8,8 @@ import sys
 sys.path.insert(0, '/Users/danielstroe/work/content_summary_toolkit')
 import fabric_utils as fu
 
-COMPLETE = "# SUMMARY\nx\n\n# FACTS\n- a\n\n# RECOMMENDATIONS\n- try it\n"
+COMPLETE = ("# SUMMARY\nx\n\n# FACTS\n- a\n\n# ONE-SENTENCE TAKEAWAY\nDo it.\n\n"
+            "# RECOMMENDATIONS\n- try it\n")
 LOOPED = "# SUMMARY\nx\n\n# FACTS\n" + "- the same fact again\n" * 50
 
 
@@ -28,6 +29,9 @@ def test_validator():
     assert not ok and "RECOMMENDATIONS" in reason
     # Mentioned in a bullet is not the section.
     assert not fu.wisdom_is_complete("# FACTS\n- see RECOMMENDATIONS below\n")
+    # The grounded pattern once dropped the takeaway; that must retry too.
+    ok, reason = fu.wisdom_validator(COMPLETE.replace("# ONE-SENTENCE TAKEAWAY\nDo it.\n\n", ""))
+    assert not ok and "TAKEAWAY" in reason
 
 
 def test_retry_recovers_then_keeps_last():
