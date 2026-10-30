@@ -185,6 +185,9 @@ def process_youtube_entry(entry):
             print(f"\n!!! TITLE ERROR: could not fetch a title for {reference}\n")
             return 'error'
         print(f"Title from yt-dlp: {title}")
+    else:
+        # Batch-file titles are raw too: a '/' ("Tokens/Sec") becomes a subfolder.
+        title = clean_title(title)
     if channel_url:
         print(f"Channel: {author_name} ({channel_url})")
     else:
