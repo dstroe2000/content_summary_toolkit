@@ -731,7 +731,7 @@ def published_frontmatter(published):
     return f"---\npublished: {published}\n---\n" if published else ""
 
 
-_VIDEO_ID_RE = re.compile(r"(?:youtube\.com/watch\?(?:[^ ]*&)?v=|youtu\.be/)([\w-]{11})")
+_VIDEO_ID_RE = re.compile(r"(?:youtube\.com/watch\?(?:[^ ]*&)?v=|youtube\.com/(?:shorts|live)/|youtu\.be/)([\w-]{11})")
 
 
 def video_id(video_url):

@@ -14,6 +14,11 @@ def test_extracts_from_both_url_shapes():
     assert video_id("http://m.youtube.com/watch?v=4OW6gU3y_rc") == "4OW6gU3y_rc"
 
 
+def test_shorts_and_live_urls():
+    """197 vault notes link /shorts/ID, 2 link /live/ID; both are plain video ids."""
+    assert video_id("https://www.youtube.com/shorts/n1sjRrksMdQ") == "n1sjRrksMdQ"
+    assert video_id("https://www.youtube.com/live/S3n_9gX-9lw") == "S3n_9gX-9lw"
+
 def test_survives_extra_query_params():
     """Playlist and timestamp params sit either side of v= in real vault links."""
     assert video_id("https://www.youtube.com/watch?list=PLabc&v=ZF3XcIyUsAM") == "ZF3XcIyUsAM"
