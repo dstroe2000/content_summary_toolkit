@@ -683,11 +683,12 @@ def youtube_meta(video_url):
         video_url (str): YouTube video URL.
 
     Returns:
-        tuple[str, str, str, str, str]: ``(author_name, channel_url, description,
-        title, live_status)``. ``title`` is raw (uncleaned) -- run it through
+        tuple[str, str, str, str, str, str]: ``(author_name, channel_url, description,
+        title, live_status, published)``. ``published`` is ``YYYY-MM-DD`` (see
+        ``published_date``) or ``""``. ``title`` is raw (uncleaned) -- run it through
         ``clean_title`` before using it as a filename. ``live_status`` is yt-dlp's
         (``is_live``, ``is_upcoming``, ``was_live``, ``not_live``) or ``""``.
-        Falls back to ``("Unknown", "", "", "", "")`` if extraction fails.
+        Falls back to ``("Unknown", "", "", "", "", "")`` if extraction fails.
     """
     try:
         import yt_dlp
@@ -707,10 +708,27 @@ def youtube_meta(video_url):
             channel_url = uploader_url
 
         return (author, channel_url, (info.get("description") or "").strip(),
-                (info.get("title") or "").strip(), info.get("live_status") or "")
+                (info.get("title") or "").strip(), info.get("live_status") or "",
+                published_date(info))
     except Exception as e:
         print(f"Warning: Could not extract video metadata: {e}")
-        return "Unknown", "", "", "", ""
+        return "Unknown", "", "", "", "", ""
+
+
+def published_date(info):
+    """``YYYY-MM-DD`` the video went public, from a yt-dlp info dict, or ``""``.
+
+    A livestream's ``upload_date`` can be the day the VOD was processed; its
+    ``release_date`` is when it actually aired, so that wins for streams.
+    """
+    live = info.get("live_status") in ("was_live", "is_live", "post_live")
+    d = (live and info.get("release_date")) or info.get("upload_date") or ""
+    return f"{d[:4]}-{d[4:6]}-{d[6:8]}" if re.fullmatch(r"\d{8}", d) else ""
+
+
+def published_frontmatter(published):
+    """YAML frontmatter block carrying the publish date, or ``""`` when unknown."""
+    return f"---\npublished: {published}\n---\n" if published else ""
 
 
 _VIDEO_ID_RE = re.compile(r"(?:youtube\.com/watch\?(?:[^ ]*&)?v=|youtu\.be/)([\w-]{11})")

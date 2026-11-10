@@ -57,6 +57,7 @@ from fabric_utils import (
     run_fabric_with_retry,
     timeout_for,
     video_id,
+    published_frontmatter,
     youtube_meta,
 )
 
@@ -170,7 +171,7 @@ def process_youtube_entry(entry):
 
     # Channel info, description and title ship in the same yt-dlp payload; one call.
     print("Extracting channel information and description...")
-    author_name, channel_url, video_description, meta_title, live_status = \
+    author_name, channel_url, video_description, meta_title, live_status, published = \
         youtube_meta(reference)
     if live_status in ("is_live", "is_upcoming"):
         print(f"\n!!! LIVE STREAM ({live_status}): {title or meta_title or reference}\n"
@@ -310,7 +311,7 @@ def process_youtube_entry(entry):
     # Build video description section if available
     description_section = f"\n{video_description}\n\n---\n" if video_description else ""
 
-    content = f"""[{author_name}]({channel_url})
+    content = f"""{published_frontmatter(published)}[{author_name}]({channel_url})
 [Link]({reference})
 
 ---

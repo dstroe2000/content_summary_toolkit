@@ -28,6 +28,7 @@ from fabric_utils import (
     MAX_INPUT_TOKENS,
     run_fabric_with_retry,
     timeout_for,
+    published_frontmatter,
     youtube_meta,
 )
 
@@ -84,7 +85,7 @@ def process_srt(srt_path, title, url, output_folder, overwrite=False, verbose=Fa
     # doubles the requests YouTube sees per video, which is what gets a batch
     # rate-limited.
     print(f"  metadata ...")
-    author, channel_url, description, _title, _live = youtube_meta(url)
+    author, channel_url, description, _title, _live, published = youtube_meta(url)
 
     fabric_timeout = timeout_for(srt_path)
     fits, est_tokens = context_check(srt_path)
@@ -120,7 +121,7 @@ def process_srt(srt_path, title, url, output_folder, overwrite=False, verbose=Fa
     toc_section = f"\n{toc}\n\n---\n" if toc else ""
     desc_section = f"\n{description}\n\n---\n" if description else ""
 
-    content = f"""[{author}]({channel_url})
+    content = f"""{published_frontmatter(published)}[{author}]({channel_url})
 [Link]({url})
 
 ---
