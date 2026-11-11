@@ -127,7 +127,7 @@ def note_anchors(text):
 
 
 
-VIDEO_ID = re.compile(r"youtube\.com/watch\?v=([\w-]+)|youtu\.be/([\w-]+)")
+VIDEO_ID = re.compile(r"youtube\.com/(?:watch\?v=|shorts/|live/)([\w-]+)|youtu\.be/([\w-]+)")
 
 
 def subtitle_for(note, text):
@@ -211,6 +211,9 @@ def selftest():
 
     # a video-ID-keyed subtitle wins over the ambiguous title-keyed one
     assert subtitle_for(pathlib.Path("/x/Some Note.md"), "no link here").name == "Some Note.txt"
+    # /shorts/ and /live/ links carry the id too (a miss = silent title fallback / SKIP)
+    assert VIDEO_ID.search("youtube.com/shorts/1ajWYL7Nddo").group(1) == "1ajWYL7Nddo"
+    assert VIDEO_ID.search("youtube.com/live/abcDEF12345").group(1) == "abcDEF12345"
 
     # a second summary block restarting at 00:00 is not OUT-OF-ORDER
     two = "## [00:10:00] A\n# Second Summary\n## [00:00:30] B\n"
