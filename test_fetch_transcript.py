@@ -285,6 +285,96 @@ def test_no_captions_falls_back_to_asr():
     os.remove(dest)
 
 
+def test_empty_cookie_audio_falls_back_to_anonymous_download():
+    """Ended livestream (L5PUk8Q6HRE, 2026-11-23): the cookie'd session gets a
+    0-fragment DASH manifest -> "The downloaded file is empty"; the anonymous
+    session gets the full 62 MB. The audio rung must retry without cookies."""
+    import fabric_utils
+
+    calls = []
+
+    def fake_run_command(cmd, timeout=None):
+        calls.append(cmd)
+        if "-f bestaudio" in cmd:
+            if "--cookies" in cmd:
+                return False, "ERROR: The downloaded file is empty"
+            tmpdir = shlex.split(cmd.split(" -o ")[1])[0].rsplit("/", 1)[0]
+            open(os.path.join(tmpdir, "a.m4a"), "w").close()
+        elif cmd.startswith("parakeet-mlx"):
+            tmpdir = shlex.split(cmd.split("--output-dir ")[1])[0]
+            with open(os.path.join(tmpdir, "s.asr.srt"), "w") as f:
+                f.write("".join(
+                    f"{i}\n00:00:{i:02d},000 --> 00:00:{i + 1:02d},000\n"
+                    f"spoken words transcribed from the anonymous audio, part {i}\n\n"
+                    for i in range(1, 6)))
+        return True, ""
+
+    real, real_which = fabric_utils.run_command, fabric_utils.shutil.which
+    real_ready, real_cli = fabric_utils._nemotron_ready, fabric_utils.ytdlp_cookie_cli
+    fabric_utils.run_command = fake_run_command
+    fabric_utils.shutil.which = lambda name: "/bin/" + name
+    fabric_utils._nemotron_ready = lambda: False
+    fabric_utils.ytdlp_cookie_cli = lambda: "--cookies /x/cookies.txt"
+    dest = "/tmp/_transcript_anon_audio_check.txt"
+    if os.path.exists(dest):
+        os.remove(dest)
+    try:
+        ok, reason = fabric_utils.fetch_transcript("https://www.youtube.com/watch?v=X", dest)
+    finally:
+        fabric_utils.run_command, fabric_utils.shutil.which = real, real_which
+        fabric_utils._nemotron_ready, fabric_utils.ytdlp_cookie_cli = real_ready, real_cli
+
+    assert ok, f"anonymous audio retry did not recover the fetch: {reason}"
+    audio_calls = [c for c in calls if "-f bestaudio" in c]
+    assert len(audio_calls) == 2 and "--cookies" not in audio_calls[1], audio_calls
+    assert calls[-1].startswith("parakeet-mlx"), calls
+    os.remove(dest)
+
+
+def test_qwen_repetition_loop_falls_back_to_nemotron():
+    """L5PUk8Q6HRE (2026-11-23): Qwen exited 0 on a 66-min livestream with 1,875
+    cues of "oh, oh, oh" and fabric summarized the loop. A transcript one token
+    dominates is a failed decode -> discard it and run Nemotron."""
+    import fabric_utils
+
+    calls = []
+
+    def fake_run_command(cmd, timeout=None):
+        calls.append(cmd)
+        if "-f bestaudio" in cmd:
+            tmpdir = shlex.split(cmd.split(" -o ")[1])[0].rsplit("/", 1)[0]
+            open(os.path.join(tmpdir, "a.m4a"), "w").close()
+        elif "qwen_srt.py" in cmd or "nemotron_srt.py" in cmd:
+            tmpdir = shlex.split(cmd.split("--out-dir ")[1])[0]
+            text = ("oh, " * 15 if "qwen_srt.py" in cmd
+                    else "today we build a project tracker with Grok Bot, step {i}")
+            with open(os.path.join(tmpdir, "s.asr.srt"), "w") as f:
+                f.write("".join(
+                    f"{i}\n00:00:{i:02d},000 --> 00:00:{i + 1:02d},000\n{text.format(i=i)}\n\n"
+                    for i in range(1, 40)))
+        elif "--probe" in cmd:
+            return True, '{"verdict": "single"}'
+        return True, ""
+
+    real, real_ready = fabric_utils.run_command, fabric_utils._nemotron_ready
+    fabric_utils.run_command = fake_run_command
+    fabric_utils._nemotron_ready = lambda: True
+    dest = "/tmp/_transcript_qwen_loop_check.txt"
+    if os.path.exists(dest):
+        os.remove(dest)
+    try:
+        ok, reason = fabric_utils.fetch_transcript("https://www.youtube.com/watch?v=X", dest)
+    finally:
+        fabric_utils.run_command, fabric_utils._nemotron_ready = real, real_ready
+
+    assert ok, f"Nemotron did not replace the looped Qwen transcript: {reason}"
+    assert any("nemotron_srt.py" in c for c in calls), calls
+    with open(dest) as f:
+        body = f.read()
+    assert "oh, oh" not in body and "project tracker" in body, body[:200]
+    os.remove(dest)
+
+
 def test_no_captions_nemotron_diarizes_conversations():
     """No captions + mlx-audio venv -> Nemotron ASR, and a 2-voice probe makes
     the speaker-labelled srt the transcript fabric sees."""
@@ -325,8 +415,9 @@ def test_no_captions_nemotron_diarizes_conversations():
 
     assert ok, f"Nemotron fallback did not recover the fetch: {reason}"
     assert not any(c.startswith("parakeet-mlx") for c in calls), calls
-    asr = next(c for c in calls if "nemotron_srt.py" in c)
-    assert asr.index("qwen_srt.py") < asr.index("|| ") < asr.index("nemotron_srt.py"), asr
+    qwen = next(i for i, c in enumerate(calls) if "qwen_srt.py" in c)
+    nemo = next(i for i, c in enumerate(calls) if "nemotron_srt.py" in c)
+    assert qwen < nemo, calls
     with open(dest) as f:
         assert f.readline().startswith("[00:00:01] [SPEAKER_01] spoken"), "labelled srt not chosen"
     os.remove(dest)
@@ -356,6 +447,8 @@ if __name__ == "__main__":
     test_cookie_failure_falls_back_to_anonymous_fetch()
     print("cookie fallback OK")
     test_no_captions_falls_back_to_asr()
+    test_empty_cookie_audio_falls_back_to_anonymous_download()
+    test_qwen_repetition_loop_falls_back_to_nemotron()
     test_no_captions_nemotron_diarizes_conversations()
     print("ASR fallback OK")
     if "--live" in sys.argv:

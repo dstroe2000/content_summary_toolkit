@@ -852,15 +852,23 @@ def fetch_transcript(video_url, dest_path):
         # audio locally. Was a manual post-batch recovery; local ASR does a
         # 67-min video in ~80 s, cheaper than punting the entry. Its srt goes
         # through _best_lines, so a speechless trailer still fails the 200-char
-        # floor instead of becoming a fabricated note. Audio needs cookies:
-        # anonymous downloads 403.
+        # floor instead of becoming a fabricated note. Audio usually needs cookies
+        # (anonymous downloads 403) -- but an ended livestream (L5PUk8Q6HRE,
+        # 2026-11-23) hands the cookie'd session a 0-fragment DASH manifest
+        # ("The downloaded file is empty") while the anonymous one gets the full
+        # audio. So: cookies first, anonymous once if that left no audio file.
         if not lines and (_nemotron_ready() or shutil.which("parakeet-mlx")):
-            ok, err = run_command(
-                f"env -u NODE_OPTIONS yt-dlp {ytdlp_cookie_cli()} -f bestaudio "
-                f"-o {shlex.quote(os.path.join(tmpdir, 'a.%(ext)s'))} {shlex.quote(video_url)}",
-                timeout=900,
-            )
-            audio = [f for f in os.listdir(tmpdir) if f.startswith("a.")]
+            for cookie_cli in dict.fromkeys([ytdlp_cookie_cli(), ""]):
+                ok, err = run_command(
+                    f"env -u NODE_OPTIONS yt-dlp {cookie_cli} -f bestaudio "
+                    f"-o {shlex.quote(os.path.join(tmpdir, 'a.%(ext)s'))} {shlex.quote(video_url)}",
+                    timeout=900,
+                )
+                audio = [f for f in os.listdir(tmpdir) if f.startswith("a.")]
+                if ok and audio:
+                    break
+                if cookie_cli:
+                    print("... cookie'd audio download failed; retrying anonymously")
             if ok and audio:
                 audio = os.path.join(tmpdir, audio[0])
                 if not (_nemotron_ready() and _nemotron_transcribe(audio, tmpdir)) \
@@ -912,13 +920,26 @@ def _nemotron_transcribe(audio, tmpdir):
     print("... no captions on any client; transcribing audio with Qwen3-ASR (Nemotron as fallback)")
     py, q = f"env -u NODE_OPTIONS {shlex.quote(NEMO_PY)} -I", shlex.quote
     wav, srt = os.path.join(tmpdir, "s.asr.wav"), os.path.join(tmpdir, "s.asr.srt")
-    asr = " || ".join(
-        f"{py} {q(os.path.join(AUDIO_TO_SRT_SCRIPTS, s))} --audio {q(wav)} --lang en --out-dir {q(tmpdir)}"
-        for s in ("qwen_srt.py", "nemotron_srt.py"))
     ok, err = run_command(
-        f"ffmpeg -nostdin -loglevel error -y -i {q(audio)} -ac 1 -ar 16000 {q(wav)} && ( {asr} )",
-        timeout=1800,
-    )
+        f"ffmpeg -nostdin -loglevel error -y -i {q(audio)} -ac 1 -ar 16000 {q(wav)}", timeout=600)
+    # ponytail: two steps, not `qwen || nemotron`. Qwen decodes the whole file and
+    # can exit 0 with a repetition loop -- L5PUk8Q6HRE (ended livestream, waiting-room
+    # music up front) came back as 1,875 cues of "oh, oh, oh", which `||` accepted.
+    # A transcript one token dominates is a failed decode: drop it, try Nemotron.
+    for engine in ("qwen_srt.py", "nemotron_srt.py"):
+        if not ok:
+            break
+        if os.path.exists(srt):
+            os.remove(srt)
+        ok_e, err = run_command(
+            f"{py} {q(os.path.join(AUDIO_TO_SRT_SCRIPTS, engine))} --audio {q(wav)} "
+            f"--lang en --out-dir {q(tmpdir)}", timeout=1800)
+        if ok_e and os.path.exists(srt) and not _asr_looped(srt):
+            break
+        if ok_e and os.path.exists(srt):
+            err = f"{engine} looped on one token"
+            print(f"... {engine} output is a repetition loop; discarding it")
+            os.remove(srt)
     if not (ok and os.path.exists(srt)):
         print(f"... Qwen and Nemotron ASR failed ({(err or '').splitlines()[-1:]}); trying parakeet-mlx")
         return False
@@ -930,8 +951,26 @@ def _nemotron_transcribe(audio, tmpdir):
             f"--out {q(os.path.join(tmpdir, 's.asr.speakers.srt'))}", timeout=600)
         print("... diarized: speaker-labelled transcript" if ok
               else f"... diarization failed, plain transcript kept: {err[-200:]}")
-    os.remove(wav)
+    if os.path.exists(wav):
+        os.remove(wav)
     return True
+
+
+def _asr_looped(srt_path, min_words=200, max_share=0.5):
+    """True when one word is more than half of an ASR transcript's words.
+
+    Real speech never has a single word above ~6% (even "the"); a Qwen decode
+    stuck on "oh," or "Yeah." is 90%+. ``min_words`` leaves short clips alone.
+    """
+    with open(srt_path, encoding="utf-8", errors="replace") as f:
+        words = [w.strip(".,!?\"'").lower() for line in f
+                 if line.strip() and not line.strip().isdigit() and "-->" not in line
+                 for w in line.split()]
+    words = [w for w in words if w]
+    if len(words) < min_words:
+        return False
+    top = max(words.count(w) for w in set(words))
+    return top / len(words) > max_share
 
 
 def _srt_to_timestamped(srt_text):
