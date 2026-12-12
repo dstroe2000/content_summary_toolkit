@@ -16,3 +16,4 @@ __pycache__/
 
 # Per-session scratch logs
 session-*.md
+cookies.txt
