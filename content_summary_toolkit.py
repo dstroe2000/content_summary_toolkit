@@ -30,6 +30,7 @@ import os
 import time
 from youtube_summary_generator import (
     process_youtube_entry,
+    FABRIC_ERROR,
     INCOMPLETE,
     LIVE_SKIP,
     OVERSIZED_ERROR,
@@ -131,7 +132,7 @@ def _process_youtube(entry):
     """
     try:
         result = process_youtube_entry(entry)
-        if result in (SUBTITLE_ERROR, OVERSIZED_ERROR, LIVE_SKIP, INCOMPLETE):
+        if result in (SUBTITLE_ERROR, OVERSIZED_ERROR, LIVE_SKIP, INCOMPLETE, FABRIC_ERROR):
             return result
         if result == 'error':   # e.g. bare URL whose title could not be fetched
             return 'error'
@@ -202,6 +203,7 @@ def _print_summary_report(stats, elapsed_time):
     print(f"Subtitle errors:      {stats.get('subtitle_errors', 0)}")
     print(f"Oversized inputs:     {stats.get('oversized_errors', 0)}")
     print(f"Timeout errors:       {stats.get('timeout_errors', 0)}")
+    print(f"Fabric failures:      {stats.get('fabric_errors', 0)}")
     print(f"Live streams:         {stats.get('live_skips', 0)}")
     print(f"Incomplete notes:     {len(stats.get('incomplete', []))}")
     print(f"Errors:               {len(stats['errors'])}")
@@ -291,6 +293,7 @@ def process_batch_file(batch_file_path):
         'subtitle_errors': 0,
         'oversized_errors': 0,
         'timeout_errors': 0,
+        'fabric_errors': 0,
         'live_skips': 0,
         'incomplete': [],
         'errors': []
@@ -340,6 +343,10 @@ def process_batch_file(batch_file_path):
                         error_msg = f"Line {line_num}: TOO LARGE (context window) - {title or url}"
                         stats['errors'].append(error_msg)
                         print(f"  Oversized inputs so far: {stats['oversized_errors']}")
+                    elif result == FABRIC_ERROR:
+                        stats['fabric_errors'] += 1
+                        stats['errors'].append(
+                            f"Line {line_num}: FABRIC FAILED (all retries, no note written) - {title or url}")
                     elif isinstance(result, FabricTimeout):
                         stats['timeout_errors'] += 1
                         error_msg = (

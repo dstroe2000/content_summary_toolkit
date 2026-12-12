@@ -145,7 +145,7 @@ def process_blog_entry(entry):
     if not fits:
         print(f"\n!!! TOO LARGE: {title}\n    ~{est_tokens:,} tokens exceeds the "
               f"{MAX_INPUT_TOKENS:,}-token input budget\n")
-        return
+        return False
 
     # Get summary using fabric's summarize pattern (retry + pseudo-header fallback)
     print("Getting Blog summary ...")
@@ -154,7 +154,7 @@ def process_blog_entry(entry):
         summary_cmd, "summarize", timeout=fabric_timeout)
     if not success:
         print("Error: fabric summarize failed; aborting")
-        return
+        return False
     print(f"... generated blog summary section \n")
 
     # Extract wisdom using fabric's extract_wisdom pattern
@@ -164,7 +164,7 @@ def process_blog_entry(entry):
         wisdom_cmd, "extract_wisdom", timeout=fabric_timeout)
     if not success:
         print("Error: fabric extract_wisdom failed; aborting")
-        return
+        return False
     print(f"... generated blog extract wisdom section\n")
 
     # Generate TOC (only 2 sections for blog) from headers returned by retry helper

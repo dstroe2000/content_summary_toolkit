@@ -79,6 +79,11 @@ OVERSIZED_ERROR = "oversized_error"
 # Re-queue the URL once yt-dlp reports it ``was_live``.
 LIVE_SKIP = "live_skip"
 
+# Status returned when a fabric pattern failed every retry (e.g. the model
+# endpoint answered 502). No note is written, so the batch runner must count
+# it as a failure -- a bare ``return`` here used to read as success.
+FABRIC_ERROR = "fabric_error"
+
 # Status returned when the note was written but extract_wisdom still lacked its
 # RECOMMENDATIONS tail after every retry (a repetition loop). The batch counts
 # these separately so the truncated note gets regenerated or trimmed by hand.
@@ -250,7 +255,7 @@ def process_youtube_entry(entry):
                 summary_cmd, "summarize", timeout=fabric_timeout)
             if not success:
                 print("Error: fabric summarize failed; aborting")
-                return
+                return FABRIC_ERROR
             print(f"""... generated summary section \n""")
 
             # Get YouTube summary using fabric's youtube_summary pattern
@@ -260,7 +265,7 @@ def process_youtube_entry(entry):
                 yt_summary_cmd, "youtube_summary", timeout=fabric_timeout)
             if not success:
                 print("Error: fabric youtube_summary failed; aborting")
-                return
+                return FABRIC_ERROR
             print(f"""... generated youtube summary section""")
 
             # Extract wisdom using fabric's extract_wisdom pattern
@@ -271,7 +276,7 @@ def process_youtube_entry(entry):
                 validate=wisdom_validator)
             if not success:
                 print("Error: fabric extract_wisdom failed; aborting")
-                return
+                return FABRIC_ERROR
             print(f"""... generated extract_wisdom section""")
         except FabricTimeout as e:
             e.title = title
