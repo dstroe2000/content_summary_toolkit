@@ -683,12 +683,13 @@ def youtube_meta(video_url):
         video_url (str): YouTube video URL.
 
     Returns:
-        tuple[str, str, str, str, str, str]: ``(author_name, channel_url, description,
-        title, live_status, published)``. ``published`` is ``YYYY-MM-DD`` (see
-        ``published_date``) or ``""``. ``title`` is raw (uncleaned) -- run it through
+        tuple[str, str, str, str, str, str, str]: ``(author_name, channel_url,
+        description, title, live_status, published, duration)``. ``published`` is
+        ``YYYY-MM-DD`` (see ``published_date``) or ``""``; ``duration`` is
+        ``HH:MM:SS`` (see ``duration_hms``) or ``""``. ``title`` is raw (uncleaned) -- run it through
         ``clean_title`` before using it as a filename. ``live_status`` is yt-dlp's
         (``is_live``, ``is_upcoming``, ``was_live``, ``not_live``) or ``""``.
-        Falls back to ``("Unknown", "", "", "", "", "")`` if extraction fails.
+        Falls back to ``("Unknown", "", "", "", "", "", "")`` if extraction fails.
     """
     try:
         import yt_dlp
@@ -709,10 +710,10 @@ def youtube_meta(video_url):
 
         return (author, channel_url, (info.get("description") or "").strip(),
                 (info.get("title") or "").strip(), info.get("live_status") or "",
-                published_date(info))
+                published_date(info), duration_hms(info.get("duration")))
     except Exception as e:
         print(f"Warning: Could not extract video metadata: {e}")
-        return "Unknown", "", "", "", "", ""
+        return "Unknown", "", "", "", "", "", ""
 
 
 def published_date(info):
@@ -726,9 +727,28 @@ def published_date(info):
     return f"{d[:4]}-{d[4:6]}-{d[6:8]}" if re.fullmatch(r"\d{8}", d) else ""
 
 
-def published_frontmatter(published):
-    """YAML frontmatter block carrying the publish date, or ``""`` when unknown."""
-    return f"---\npublished: {published}\n---\n" if published else ""
+def duration_hms(seconds):
+    """``HH:MM:SS`` (zero-padded, so it sorts as text) from yt-dlp's seconds, or ``""``.
+
+    A live or upcoming stream has no duration yet; neither does a failed lookup.
+    """
+    try:
+        s = round(float(seconds))
+    except (TypeError, ValueError):
+        return ""
+    if s <= 0:
+        return ""
+    return f"{s // 3600:02d}:{s % 3600 // 60:02d}:{s % 60:02d}"
+
+
+def published_frontmatter(published, duration=""):
+    """YAML frontmatter carrying the publish date and video length, or ``""``.
+
+    ``duration`` is quoted: YAML 1.1 reads a bare ``1:23:45`` as a base-60 integer.
+    """
+    lines = ([f"published: {published}"] if published else []) + \
+            ([f'duration: "{duration}"'] if duration else [])
+    return "---\n" + "\n".join(lines) + "\n---\n" if lines else ""
 
 
 _VIDEO_ID_RE = re.compile(r"(?:youtube\.com/watch\?(?:[^ ]*&)?v=|youtube\.com/(?:shorts|live)/|youtu\.be/)([\w-]{11})")
