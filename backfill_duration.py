@@ -6,10 +6,12 @@ this backfills notes ingested before that.
 
 Asking YouTube once per video would be ~40k requests for this vault -- exactly what
 gets a batch rate-limited. Instead notes are grouped by the channel in their first
-line, and each channel's /videos, /streams and /shorts tabs are listed flat: one
-request per tab returns every video's duration. Only videos the listing misses
-(unlisted, removed from the channel, a channel link that is not the uploader) fall
-back to a per-video lookup; ``--no-fallback`` skips those.
+line, and each channel's /videos, /streams and /shorts tabs are listed flat: each
+~30-entry page carries every listed video's duration, and listing stops once the
+channel's wanted videos are found (see ``channel_durations``). Only videos the
+listing misses (old ones past the scan cap, unlisted, removed from the channel, a
+channel link that is not the uploader) fall back to a per-video lookup;
+``--no-fallback`` skips those.
 
 The duration always comes from YouTube, never from the subtitle's last cue: that
 is when the last caption *starts*, and a truncated transcript would bake its own
@@ -35,6 +37,7 @@ HEAD_LINES = 15
 LINK_RE = re.compile(r"^\[Link\]\((\S+?)\)", re.M)
 CHANNEL_RE = re.compile(r"^\[[^\]\n]*\]\((https?://(?:www\.)?youtube\.com/(?:@[^/)\s]+|channel/[\w-]+|c/[^/)\s]+|user/[^/)\s]+))(?:/[\w-]*)?\)", re.M)
 TABS = ("videos", "streams", "shorts")
+SCAN_PER_WANTED = 150
 
 
 def head(text):
@@ -76,20 +79,33 @@ def with_duration(text, duration):
     return f"---\n{line}\n---\n{text}"
 
 
-def channel_durations(ydl, channel):
-    """video id -> seconds, over the channel's tabs. A missing tab is not an error."""
-    out = {}
+def channel_durations(ydl, channel, wanted):
+    """video id -> seconds for the ``wanted`` ids found in the channel's tabs.
+
+    Tabs are read lazily (one ~30-entry page per request) and reading stops once
+    every wanted id is found. A big channel listed in full is dozens of pages for a
+    vault that holds two of its videos, so each tab also stops after
+    ``SCAN_PER_WANTED`` entries per still-missing id; those few then cost one
+    per-video lookup each instead of a crawl of the whole back catalogue.
+    A missing tab is not an error.
+    """
+    out, left = {}, set(wanted)
     for tab in TABS:
+        if not left:
+            break
         try:
-            info = ydl.extract_info(f"{channel}/{tab}", download=False) or {}
+            info = ydl.extract_info(f"{channel}/{tab}", download=False, process=False) or {}
+            budget = SCAN_PER_WANTED * len(left)
+            for n, e in enumerate(info.get("entries") or ()):
+                if e and e.get("id") in left and e.get("duration"):
+                    out[e["id"]] = e["duration"]
+                    left.discard(e["id"])
+                if not left or n >= budget:
+                    break
         except Exception as e:
             msg = str(e).splitlines()[0]
             if "does not have a" not in msg:  # "This channel does not have a streams tab"
                 print(f"  ! {channel}/{tab}: {msg[:120]}")
-            continue
-        for e in info.get("entries") or []:
-            if e and e.get("id") and e.get("duration"):
-                out[e["id"]] = e["duration"]
     return out
 
 
@@ -139,9 +155,9 @@ def main(paths, write, fallback):
     todo = sum(len(v) for v in by_channel.values())
     print(f"{todo} notes across {len(by_channel)} channels need a duration\n")
     for channel, notes in sorted(by_channel.items(), key=lambda kv: kv[0] or ""):
-        listing = channel_durations(flat, channel) if channel else {}
+        listing = channel_durations(flat, channel, {v for _, v, _ in notes}) if channel else {}
         if channel:
-            print(f"# {channel}: {len(listing)} listed, {len(notes)} notes")
+            print(f"# {channel}: {len(listing)}/{len(notes)} found in listing")
             time.sleep(0.5)
         for p, vid, text in notes:
             if vid in listing and apply(p, vid, text, listing[vid], "channel"):
