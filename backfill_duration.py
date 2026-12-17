@@ -33,7 +33,7 @@ from fabric_utils import duration_hms, video_id, ytdlp_meta_opts
 
 HEAD_LINES = 15
 LINK_RE = re.compile(r"^\[Link\]\((\S+?)\)", re.M)
-CHANNEL_RE = re.compile(r"^\[[^\]\n]*\]\((https?://(?:www\.)?youtube\.com/(?:@[^/)\s]+|channel/[\w-]+|c/[^/)\s]+|user/[^/)\s]+))/?\)", re.M)
+CHANNEL_RE = re.compile(r"^\[[^\]\n]*\]\((https?://(?:www\.)?youtube\.com/(?:@[^/)\s]+|channel/[\w-]+|c/[^/)\s]+|user/[^/)\s]+))(?:/[\w-]*)?\)", re.M)
 TABS = ("videos", "streams", "shorts")
 
 
@@ -171,6 +171,10 @@ def selftest():
     assert note_channel(body) == "https://www.youtube.com/@c"
     assert note_channel("[X](https://www.youtube.com/channel/UCabc_-1/)\n") == \
         "https://www.youtube.com/channel/UCabc_-1"
+    assert note_channel("[X](https://www.youtube.com/@TheDuran/videos)\n") == \
+        "https://www.youtube.com/@TheDuran"         # a tab suffix still groups by channel
+    assert note_channel("[X](https://www.youtube.com/@a%C3%A5/featured)\n") == \
+        "https://www.youtube.com/@a%C3%A5"
     assert note_channel("[X]()\n") is None
     assert with_duration(body, "00:11:45") == '---\nduration: "00:11:45"\n---\n' + body
     pub = "---\npublished: 2024-04-08\ntags: [a]\n---\n" + body
